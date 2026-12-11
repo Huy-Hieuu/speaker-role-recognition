@@ -65,7 +65,7 @@ else:
         st.caption("Processed locally on this machine; the recording is not sent anywhere.")
 
 if call_center:
-    st.warning(CALL_CENTER_NOTE, icon="⚠️")
+    st.info(CALL_CENTER_NOTE, icon="⚠️")  # blue callout: the palette avoids yellow text
     if not DEFAULT_MODEL_PATH.exists():
         st.error(f"{DEFAULT_MODEL_PATH} is missing. Train it first: `python -m src.train_role_model`")
 
@@ -93,7 +93,7 @@ if analysis:
     result, labels = analysis["result"], analysis["labels"]
     diarization = result["diarization"]
     for warning in diarization["warnings"]:
-        st.warning(warning)
+        st.info(warning, icon="⚠️")
     columns = st.columns(4)
     columns[0].metric("Duration", f"{result['audio']['duration_seconds']:.1f} s")
     columns[1].metric("Speech segments", len(result["segments"]))
