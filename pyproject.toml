@@ -1,0 +1,22 @@
+[project]
+name = "speaker-role-recognition"
+version = "0.1.0"
+description = "Offline Vietnamese two-speaker diarization, transcription and call-center role recognition"
+requires-python = ">=3.10"
+# Dependencies live in requirements.txt (pinned CUDA 12.4 torch wheels).
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+extend-exclude = [".venv", "data", "outputs", "models"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]  # Vietnamese text and en dashes are intentional
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/generate_synthetic_data.py" = ["E501"]  # long Vietnamese template sentences
