@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+# generated data, models and results (recreate with the README commands)
+data/synthetic/
+data/demo_audio/
+models/
+outputs/
+*.wav
+*.mp3
+*.flac
+*.ogg
