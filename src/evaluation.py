@@ -1,4 +1,4 @@
-"""Shared evaluation owners: labeled audio, role-pick scoring, diarization scoring.
+"""Shared evaluation owners: labeled audio, oracle inputs, role-pick scoring, diarization scoring.
 
 Labeled audio is a JSON file (`labels.json`) next to the audio:
     {"audio": "mix.wav",                         # path relative to the JSON file
@@ -6,6 +6,9 @@ Labeled audio is a JSON file (`labels.json`) next to the audio:
      "stereo_audio": "stereo.wav",               # optional: one speaker per channel
      "stereo_channels": ["agent", "customer"]}   # optional: speaker of channel 0, 1
 `text` is optional; speaker names are free-form. Generated demo audio uses this format.
+Every per-component evaluation (scripts/evaluate_*.py) reads this one format; its
+segments are the ground truth that `reference_oracle` feeds to the pipeline in place
+of a model's output.
 """
 
 from __future__ import annotations
@@ -19,9 +22,10 @@ from pathlib import Path
 import numpy as np
 
 from src.dialogue import SpeakerDocument, speaker_documents
-from src.pipeline import Models, PipelineOptions, analyze_file
+from src.pipeline import Models, Oracle, PipelineOptions, analyze_file
 from src.role_model import RoleClassifier, decide_call_center_roles
 from src.role_rules import rule_score
+from src.segmentation import Segment
 
 Scorer = Callable[[list[SpeakerDocument]], list[float]]
 
@@ -44,6 +48,40 @@ def load_labels(path: Path) -> dict:
 
 def reference_documents(labels: dict) -> dict[str, SpeakerDocument]:
     return speaker_documents((s["speaker"], s.get("text", "")) for s in labels["segments"])
+
+
+def require_label_files(paths: list[str]) -> list[Path]:
+    files = find_label_files(paths)
+    if not files:
+        raise SystemExit(f"no labels.json under {paths}; run: python -m scripts.make_demo_audio --n 16")
+    return files
+
+
+def write_results(path: str | Path, results: dict) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"wrote {path}")
+
+
+ORACLE_COMPONENTS = ("vad", "speakers", "asr")
+
+
+def reference_oracle(labels: dict, components: tuple[str, ...]) -> Oracle:
+    """Ground truth from `labels` that replaces the given components' outputs.
+
+    `vad` -> reference segment times, `speakers` -> reference speaker names,
+    `asr` -> reference texts. `speakers` and `asr` are per reference segment, so they need `vad`.
+    """
+    unknown = set(components) - set(ORACLE_COMPONENTS)
+    if unknown or (components and "vad" not in components):
+        raise ValueError(f"oracle components must include 'vad' and come from {ORACLE_COMPONENTS}; got {components}")
+    segments = sorted(labels["segments"], key=lambda s: s["start"])
+    return Oracle(
+        segments=[Segment(s["start"], s["end"]) for s in segments] if "vad" in components else None,
+        speakers=[s["speaker"] for s in segments] if "speakers" in components else None,
+        texts=[s.get("text", "") for s in segments] if "asr" in components else None,
+    )
 
 
 def rule_scorer(documents: list[SpeakerDocument]) -> list[float]:

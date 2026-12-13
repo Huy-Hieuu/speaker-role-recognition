@@ -185,6 +185,21 @@ python -m scripts.evaluate_mono               # speaker separation on mono mixes
 
 Each script prints a Markdown table with counts (`correct/total`), accuracy and score margins, and writes JSON under `outputs/`. "Margin" is |score(speaker 1) − score(speaker 2)|: rule-score units for the rules, probability for PhoBERT + LR. The ASR scripts share one cached transcription run (`outputs/asr_transcripts.json`; delete it to re-transcribe). Generate more demo audio (`--n 16`) for larger evaluation sets; on CPU, expect roughly a minute per conversation for synthesis and transcription.
 
+#### Per-component evaluation
+
+Each model also has its own evaluation, with ground-truth input instead of the upstream model's output, plus an end-to-end run that attributes errors to each model:
+
+```bash
+python -m scripts.evaluate_vad          # VAD: frame F1, miss / false-alarm rate, boundary error
+python -m scripts.evaluate_speaker      # WavLM: EER and minDCF on VIVOS test speaker pairs
+python -m scripts.evaluate_clustering   # Ward clustering on reference segments: DER confusion, purity, coverage
+python -m scripts.evaluate_asr          # PhoWhisper: WER/CER on reference segments vs VAD segments
+python -m scripts.evaluate --out outputs/eval/role/results.json   # role classifier on clean text
+python -m scripts.evaluate_e2e          # full system, then one model at a time replaced by ground truth
+```
+
+Each writes `outputs/eval/<component>/results.json`. The walkthrough with observed numbers and how to read them is in [docs/component-evaluation.md](docs/component-evaluation.md).
+
 ### Evaluating your own labeled recordings
 
 `scripts.evaluate_mono` (and `scripts.evaluate_asr_robustness` when you have separated channels) accepts any folder containing `labels.json` files or the JSON files themselves:
@@ -210,7 +225,7 @@ python -m pytest     # unit tests; no model downloads needed
 ruff check . && ruff format --check .
 ```
 
-The tests cover silence and empty audio, energy-VAD gap joining and threshold, stereo vs mono loading, the two-speaker clustering edge cases (no/one segment, too few long segments, one voice, A = first speaker), deterministic and disjoint data splits, feature parity between training rows and pipeline output, and the call-center role restrictions. They use small stand-ins for the neural models; the real models are exercised by the walkthrough commands above.
+The tests cover silence and empty audio, energy-VAD gap joining and threshold, stereo vs mono loading, the two-speaker clustering edge cases (no/one segment, too few long segments, one voice, A = first speaker), deterministic and disjoint data splits, feature parity between training rows and pipeline output, the call-center role restrictions, oracle inputs replacing VAD, speakers and text, and the per-component metrics (frame F1, boundary error, DER parts, purity/coverage, EER/minDCF, WER/CER) on hand-checkable cases. They use small stand-ins for the neural models; the real models are exercised by the walkthrough commands above.
 
 ## Limitations
 
