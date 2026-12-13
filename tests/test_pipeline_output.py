@@ -5,8 +5,10 @@ import pytest
 
 from src.audio import SAMPLE_RATE
 from src.dialogue import words
-from src.pipeline import PipelineOptions, analyze_audio
+from src.evaluation import reference_oracle
+from src.pipeline import Oracle, PipelineOptions, analyze_audio
 from src.role_model import RoleClassifier
+from src.segmentation import Segment
 
 
 class FakeEmbedder:
@@ -103,3 +105,39 @@ def test_stereo_channels_are_speakers_and_first_talker_is_a(make_tone, make_sile
 def test_stereo_mode_rejects_mono_input(make_tone):
     with pytest.raises(ValueError, match="2-channel"):
         analyze_audio(make_tone(1.0)[None], FakeModels(), PipelineOptions(vad="energy", stereo_speakers=True))
+
+
+def test_oracle_segments_replace_vad_but_clustering_still_runs(make_tone, make_silence):
+    oracle = Oracle(segments=[Segment(0.3, 2.3), Segment(2.8, 4.8)])
+    result = analyze_audio(two_voice_mix(make_tone, make_silence)[None], FakeModels(), PipelineOptions(), oracle=oracle)
+    assert [(row["start"], row["end"], row["speaker"]) for row in result["segments"]] == [
+        (0.3, 2.3, "A"),
+        (2.8, 4.8, "B"),
+    ]
+    assert result["diarization"]["method"] != "oracle"
+
+
+def test_reference_oracle_feeds_true_speakers_and_text_to_the_role_classifier(make_tone, make_silence):
+    labels = {
+        "segments": [
+            {"start": 2.8, "end": 4.8, "speaker": "customer", "text": "Tôi muốn hủy gói cước."},
+            {"start": 0.3, "end": 2.3, "speaker": "agent", "text": "Dạ em chào anh ạ."},
+        ]
+    }
+    result = analyze_audio(
+        two_voice_mix(make_tone, make_silence)[None],
+        FakeModels(),
+        PipelineOptions(call_center=True),
+        oracle=reference_oracle(labels, ("vad", "speakers", "asr")),
+    )
+    assert [(row["speaker"], row["text"]) for row in result["segments"]] == [
+        ("agent", "Dạ em chào anh ạ."),
+        ("customer", "Tôi muốn hủy gói cước."),
+    ]
+    assert result["diarization"]["method"] == "oracle"
+    assert result["roles"]["roles"] == {"agent": "agent", "customer": "customer"}
+
+
+def test_oracle_speakers_need_oracle_segments():
+    with pytest.raises(ValueError, match="include 'vad'"):
+        reference_oracle({"segments": []}, ("speakers",))

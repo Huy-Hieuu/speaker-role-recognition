@@ -103,14 +103,32 @@ def _stereo_speakers(channels: np.ndarray, vad: str) -> tuple[list[tuple[Segment
     return tagged, Diarization(labels, len(set(labels)), "stereo_channels", warnings=warnings)
 
 
+@dataclass
+class Oracle:
+    """Ground truth that replaces model outputs, for per-component evaluation (scripts/evaluate_*.py).
+
+    `segments` replace VAD; `speakers` (one per segment) replace WavLM + clustering;
+    `texts` (one per segment) replace ASR. A field left as None keeps its model.
+    Applies to the mono path only.
+    """
+
+    segments: list[Segment] | None = None
+    speakers: list[str] | None = None
+    texts: list[str] | None = None
+
+
 def analyze_audio(
     channels: np.ndarray,
     models: Models,
     options: PipelineOptions | None = None,
     progress: Progress | None = None,
+    oracle: Oracle | None = None,
 ) -> dict:
     """Run the pipeline on (channels, samples) audio at 16 kHz and return the JSON-ready result."""
     options = options or PipelineOptions()
+    oracle = oracle or Oracle()
+    if options.stereo_speakers and oracle != Oracle():
+        raise ValueError("oracle inputs apply to the mono path only")
     report = progress or (lambda fraction, message: None)
     timings: dict[str, float] = {}
     clock = time.perf_counter()
@@ -130,21 +148,24 @@ def analyze_audio(
     else:
         mono = to_mono(channels)
         report(0.0, f"Detecting speech ({options.vad} VAD)")
-        segments = detect_speech(mono, options.vad)
+        segments = detect_speech(mono, options.vad) if oracle.segments is None else oracle.segments
         sources = [mono] * len(segments)
         tagged = [(segment, None) for segment in segments]
         lap("vad")
-        embeddings = []
-        for index, segment in enumerate(segments):
-            report(0.05 + 0.25 * index / len(segments), f"Segment {index + 1}/{len(segments)}: speaker embedding")
-            embeddings.append(models.embedder.embed(_clip(mono, segment)))
-        report(0.3, "Clustering speakers")
-        diarization = cluster_two_speakers(
-            np.array(embeddings),
-            [segment.duration for segment in segments],
-            options.min_cluster_seconds,
-            options.same_speaker_similarity,
-        )
+        if oracle.speakers is None:
+            embeddings = []
+            for index, segment in enumerate(segments):
+                report(0.05 + 0.25 * index / len(segments), f"Segment {index + 1}/{len(segments)}: speaker embedding")
+                embeddings.append(models.embedder.embed(_clip(mono, segment)))
+            report(0.3, "Clustering speakers")
+            diarization = cluster_two_speakers(
+                np.array(embeddings),
+                [segment.duration for segment in segments],
+                options.min_cluster_seconds,
+                options.same_speaker_similarity,
+            )
+        else:
+            diarization = Diarization(list(oracle.speakers), len(set(oracle.speakers)), "oracle")
         lap("speaker_embedding_and_clustering")
 
     rows = []
@@ -152,7 +173,9 @@ def analyze_audio(
         zip(tagged, sources, diarization.labels, strict=True)
     ):
         text = None
-        if options.transcribe:
+        if oracle.texts is not None:
+            text = oracle.texts[index]
+        elif options.transcribe:
             report(0.35 + 0.55 * index / len(segments), f"Segment {index + 1}/{len(segments)}: speech recognition")
             text = models.transcriber.transcribe(_clip(source, segment))
         row = {"index": index, "start": round(segment.start, 3), "end": round(segment.end, 3), "speaker": speaker}
